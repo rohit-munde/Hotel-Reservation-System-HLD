@@ -19,9 +19,12 @@ import {
   ArrowUpDown,
   BriefcaseBusiness,
   Compass,
+  Settings2,
 } from "lucide-react";
 import {
   api,
+  guest,
+  quotes,
   dateAfter,
   nights,
   type Booking,
@@ -30,6 +33,7 @@ import {
 } from "./api";
 import "@fontsource-variable/geist";
 import "./style.css";
+import Admin from "./Admin";
 const categories = {
   "All stays": LayoutGrid,
   Beachfront: Palmtree,
@@ -45,13 +49,19 @@ const initial = {
   end: dateAfter(3),
   guests: 2,
 };
-const money = (n: number) => "₹" + n.toLocaleString("en-IN");
+const money = (n: number) =>
+  "₹" + n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
 const day = (s: string) =>
   new Date(s + "T12:00").toLocaleDateString("en-IN", {
     month: "short",
     day: "numeric",
   });
-const tabs = { Explore: Compass, Saved: Heart, Trips: BriefcaseBusiness };
+const tabs = {
+  Explore: Compass,
+  Saved: Heart,
+  Trips: BriefcaseBusiness,
+  Admin: Settings2,
+};
 function App() {
   const [tab, go] = useState("Explore"),
     [cat, choose] = useState("All stays"),
@@ -62,7 +72,7 @@ function App() {
     [rooms, inventory] = useState<Room[]>([]),
     [trips, history] = useState<Booking[]>([]);
   const [saved, save] = useState<number[]>(() =>
-    JSON.parse(localStorage.getItem("roost.likes") || "[]"),
+    JSON.parse(localStorage.getItem("roost.liveLikes") || "[]"),
   );
   const [focus, open] = useState<Stay>(),
     [selected, pick] = useState<Room>(),
@@ -70,19 +80,42 @@ function App() {
     [notice, say] = useState(""),
     [err, fail] = useState(""),
     [busy, wait] = useState(false);
+  const attempt = useRef({ room: "", key: "" });
   const modal = useRef<HTMLDialogElement>(null);
   const [version, refresh] = useState(0),
     [loading, load] = useState(true);
   useEffect(() => {
     let active = true;
-    Promise.all([api.hotels(), api.availability(q), api.reservations()])
-      .then(([h, r, b]) => {
-        if (active) {
-          list(h);
-          inventory(r);
-          history(b);
-        }
-      })
+    if (tab === "Admin") return;
+    load(true);
+    inventory([]);
+    list([]);
+    history([]);
+    async function fetchStays() {
+      const all = await api.hotels();
+      if (!active) return;
+      if (tab === "Trips") {
+        list(all);
+        const bookings = guest() ? await api.reservations() : [];
+        if (active) history(bookings);
+        return;
+      }
+      const city = all.find(
+        (h) => h.city.toLowerCase() === q.where.trim().toLowerCase(),
+      )?.city;
+      const rows = city ? await api.hotels(city) : all;
+      if (!active) return;
+      list(rows);
+
+      const result = await Promise.allSettled(rows.map((h) => quotes(h, q)));
+      if (!active) return;
+      inventory(
+        result.flatMap((r) => (r.status === "fulfilled" ? r.value : [])),
+      );
+      if (result.some((r) => r.status === "rejected"))
+        fail("Some rooms or rates could not be loaded. Please try again.");
+    }
+    fetchStays()
       .catch((e) => {
         if (active) fail(e.message);
       })
@@ -92,7 +125,20 @@ function App() {
     return () => {
       active = false;
     };
-  }, [q, version]);
+  }, [q, version, tab]);
+  useEffect(() => {
+    if (tab !== "Trips" || busy || cancelId) return;
+    const pending = trips.flatMap((b) =>
+      b.status === "PENDING" && b.expiresAt ? [Date.parse(b.expiresAt)] : [],
+    );
+    if (!pending.length) return;
+    const delay = Math.min(...pending) - Date.now();
+    const timer = setTimeout(
+      () => refresh((v) => v + 1),
+      delay > 0 ? delay + 100 : 15000,
+    );
+    return () => clearTimeout(timer);
+  }, [tab, trips, busy, cancelId]);
   useEffect(() => {
     if (focus || cancelId) modal.current?.showModal();
     else modal.current?.close();
@@ -112,17 +158,29 @@ function App() {
     set(initial);
     refresh((x) => x + 1);
   }
-  async function confirm() {
+  async function confirm(data?: FormData) {
     if (busy) return;
     wait(true);
     fail("");
     try {
       if (cancelId) await api.cancel(cancelId);
-      else if (selected) await api.reserve(q, selected.id);
-      else return;
+      else if (selected && data) {
+        if (!guest())
+          await api.register(
+            String(data.get("name")).trim(),
+            String(data.get("email")).trim(),
+          );
+        if (attempt.current.room !== selected.id)
+          attempt.current = { room: selected.id, key: crypto.randomUUID() };
+        await api.reserve(q, selected, attempt.current.key);
+      } else return;
       close();
       navigate("Trips");
-      say(cancelId ? "Reservation cancelled." : "Booking confirmed!");
+      say(
+        cancelId
+          ? "Reservation cancelled."
+          : "Room held. Review the final price and simulate payment below.",
+      );
       window.scrollTo(0, 0);
     } catch (e) {
       fail((e as Error).message);
@@ -130,11 +188,42 @@ function App() {
       wait(false);
     }
   }
+  async function tripAction(id: number, success?: boolean) {
+    wait(true);
+    fail("");
+    say("");
+    try {
+      if (success !== undefined) await api.pay(id, success);
+      const b = await api.detail(id);
+      const paymentId = Number(localStorage.getItem("roost.payment." + id));
+      const payment = paymentId ? await api.payment(paymentId) : null;
+      say(
+        "Reservation #" +
+          id +
+          " · " +
+          b.status +
+          (payment
+            ? " · Payment #" +
+              payment.id +
+              " " +
+              payment.status +
+              " · " +
+              money(payment.amount)
+            : ""),
+      );
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      refresh((v) => v + 1);
+      wait(false);
+      window.scrollTo(0, 0);
+    }
+  }
   function like(id: number) {
     const next = saved.includes(id)
       ? saved.filter((x) => x !== id)
       : [...saved, id];
-    localStorage.setItem("roost.likes", JSON.stringify(next));
+    localStorage.setItem("roost.liveLikes", JSON.stringify(next));
     save(next);
   }
   const options = (h: Stay) =>
@@ -145,15 +234,15 @@ function App() {
       (cat === "All stays" || cat === h.category) &&
       [h.city, h.region, h.name, h.city + ", " + h.region].some((t) =>
         t.toLowerCase().includes(q.where.trim().toLowerCase()),
-      ) &&
-      (tab === "Saved" || options(h).length),
+      ),
   );
   if (sort === "Lowest price")
     items.sort(
       (a, b) =>
         (options(a)[0]?.rate ?? Infinity) - (options(b)[0]?.rate ?? Infinity),
     );
-  if (sort === "Top rated") items.sort((a, b) => b.rating - a.rating);
+  if (sort === "Top rated")
+    items.sort((a, b) => (b.rating ?? -1) - (a.rating ?? -1));
   return (
     <>
       <header>
@@ -175,258 +264,347 @@ function App() {
             ))}
           </nav>
           <div className="profile">
-            Demo guest <b>RM</b>
+            {tab === "Admin"
+              ? "Local admin"
+              : guest()
+                ? "Customer #" + guest()
+                : "Guest"}{" "}
+            <b>RM</b>
           </div>
         </div>
       </header>
-      <main className="wrap">
-        {tab !== "Trips" && (
-          <>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                load(true);
-                set({ ...draft });
-                choose("All stays");
-                fail("");
-              }}
-            >
-              <label>
-                <MapPin />
-                Where
-                <input
-                  list="places"
-                  value={draft.where}
-                  placeholder="Search destinations"
-                  onChange={(e) => edit({ ...draft, where: e.target.value })}
-                />
-              </label>
-              <datalist id="places">
-                {Array.from(
-                  new Set(hotels.flatMap((h) => [h.city, h.region])),
-                ).map((x) => (
-                  <option key={x}>{x}</option>
-                ))}
-              </datalist>
-              <label>
-                <CalendarDays />
-                Check in
-                <input
-                  type="date"
-                  required
-                  min={dateAfter()}
-                  value={draft.start}
-                  onChange={(e) => {
-                    const start = e.target.value;
-                    edit({
-                      ...draft,
-                      start,
-                      end:
-                        start && start >= draft.end
-                          ? dateAfter(1, new Date(start + "T12:00"))
-                          : draft.end,
-                    });
-                  }}
-                />
-              </label>
-              <label>
-                <CalendarDays />
-                Check out
-                <input
-                  type="date"
-                  required
-                  min={
-                    draft.start
-                      ? dateAfter(1, new Date(draft.start + "T12:00"))
-                      : dateAfter(1)
+      {tab === "Admin" ? (
+        <Admin />
+      ) : (
+        <main className="wrap">
+          {tab !== "Trips" && (
+            <>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (nights(draft) > 366) {
+                    fail("Search up to 366 nights.");
+                    return;
                   }
-                  value={draft.end}
-                  onChange={(e) => edit({ ...draft, end: e.target.value })}
-                />
-              </label>
-              <label>
-                <Users />
-                Who
+                  load(true);
+                  set({ ...draft });
+                  choose("All stays");
+                  fail("");
+                }}
+              >
+                <label>
+                  <MapPin />
+                  Where
+                  <input
+                    list="places"
+                    value={draft.where}
+                    placeholder="Search destinations"
+                    onChange={(e) => edit({ ...draft, where: e.target.value })}
+                  />
+                </label>
+                <datalist id="places">
+                  {Array.from(
+                    new Set(hotels.flatMap((h) => [h.city, h.region])),
+                  ).map((x) => (
+                    <option key={x}>{x}</option>
+                  ))}
+                </datalist>
+                <label>
+                  <CalendarDays />
+                  Check in
+                  <input
+                    type="date"
+                    required
+                    min={dateAfter()}
+                    value={draft.start}
+                    onChange={(e) => {
+                      const start = e.target.value;
+                      edit({
+                        ...draft,
+                        start,
+                        end:
+                          start && start >= draft.end
+                            ? dateAfter(1, new Date(start + "T12:00"))
+                            : draft.end,
+                      });
+                    }}
+                  />
+                </label>
+                <label>
+                  <CalendarDays />
+                  Check out
+                  <input
+                    type="date"
+                    required
+                    min={
+                      draft.start
+                        ? dateAfter(1, new Date(draft.start + "T12:00"))
+                        : dateAfter(1)
+                    }
+                    value={draft.end}
+                    onChange={(e) => edit({ ...draft, end: e.target.value })}
+                  />
+                </label>
+                <label>
+                  <Users />
+                  Who
+                  <select
+                    value={draft.guests}
+                    onChange={(e) =>
+                      edit({ ...draft, guests: +e.target.value })
+                    }
+                  >
+                    {[1, 2, 3, 4].map((g) => (
+                      <option key={g} value={g}>
+                        {g} guest{g > 1 ? "s" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button className="primary">
+                  <Search size={19} />
+                  Search
+                </button>
+              </form>
+              <div className="cats">
+                {Object.entries({
+                  ...Object.fromEntries(
+                    hotels.map((h) => [h.category, Building2]),
+                  ),
+                  ...categories,
+                })
+                  .filter(
+                    ([k]) =>
+                      k === "All stays" || hotels.some((h) => h.category === k),
+                  )
+                  .sort(([a], [b]) =>
+                    a === "All stays" ? -1 : b === "All stays" ? 1 : 0,
+                  )
+                  .map(([k, I]) => (
+                    <button
+                      key={k}
+                      className={cat === k ? "chosen" : ""}
+                      onClick={() => choose(k)}
+                    >
+                      <I size={18} />
+                      {k}
+                    </button>
+                  ))}
+              </div>
+            </>
+          )}
+          <div className="title">
+            <h1>
+              {tab === "Trips"
+                ? "My trips"
+                : tab === "Saved"
+                  ? "Saved stays"
+                  : q.where.trim()
+                    ? "Stays in " + q.where
+                    : cat === "All stays"
+                      ? "Explore stays"
+                      : cat}
+            </h1>
+            {tab !== "Trips" && (
+              <label className="sort">
+                <ArrowUpDown size={16} />
                 <select
-                  value={draft.guests}
-                  onChange={(e) => edit({ ...draft, guests: +e.target.value })}
+                  aria-label="Sort stays"
+                  value={sort}
+                  onChange={(e) => order(e.target.value)}
                 >
-                  {[1, 2, 3, 4].map((g) => (
-                    <option key={g} value={g}>
-                      {g} guest{g > 1 ? "s" : ""}
-                    </option>
+                  {["Recommended", "Lowest price", "Top rated"].map((x) => (
+                    <option key={x}>{x}</option>
                   ))}
                 </select>
               </label>
-              <button className="primary">
-                <Search size={19} />
-                Search
-              </button>
-            </form>
-            <div className="cats">
-              {Object.entries(categories).map(([k, I]) => (
-                <button
-                  key={k}
-                  className={cat === k ? "chosen" : ""}
-                  onClick={() => choose(k)}
-                >
-                  <I size={18} />
-                  {k}
-                </button>
-              ))}
-            </div>
-          </>
-        )}
-        <div className="title">
-          <h1>
-            {tab === "Trips"
-              ? "My trips"
-              : tab === "Saved"
-                ? "Saved stays"
-                : q.where.trim()
-                  ? "Stays in " + q.where
-                  : cat === "All stays"
-                    ? "Popular stays in India"
-                    : cat}
-          </h1>
-          {tab !== "Trips" && (
-            <label className="sort">
-              <ArrowUpDown size={16} />
-              <select
-                aria-label="Sort stays"
-                value={sort}
-                onChange={(e) => order(e.target.value)}
-              >
-                {["Recommended", "Lowest price", "Top rated"].map((x) => (
-                  <option key={x}>{x}</option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
-        {notice && (
-          <p className="success" role="status">
-            <CheckCircle2 />
-            {notice}
-          </p>
-        )}
-        {err && !focus && !cancelId && <p role="alert">{err}</p>}
-        {loading ? (
-          <p>Finding stays…</p>
-        ) : tab === "Trips" ? (
-          trips.length ? (
-            trips.map((b) => {
-              const h = hotels.find((h) => h.id === b.room.hotelId);
-              return (
-                <article key={b.id}>
-                  <img src={"/" + b.room.hotelId + ".jpg"} alt="" />
-                  <div>
-                    <small>
-                      {b.cancelled ? "Cancelled" : "Confirmed"} · #
-                      {b.id.slice(0, 8)}
-                    </small>
-                    <h3>
-                      {h?.name} · {b.room.type}
-                    </h3>
-                    {b.start} → {b.end} · {b.guests} guest
-                    {b.guests > 1 ? "s" : ""}
-                    <p>{money(b.total)} total</p>
-                  </div>
-                  {!b.cancelled && (
-                    <button className="outline" onClick={() => ask(b.id)}>
-                      Cancel reservation
-                    </button>
-                  )}
-                </article>
-              );
-            })
-          ) : (
-            <p>
-              No trips yet.{" "}
-              <button className="outline" onClick={() => navigate("Explore")}>
-                Explore stays
-              </button>
+            )}
+          </div>
+          {notice && (
+            <p className="success" role="status">
+              <CheckCircle2 />
+              {notice}
             </p>
-          )
-        ) : items.length ? (
-          <div className="grid">
-            {items.map((h) => {
-              const room = options(h)[0],
-                liked = saved.includes(h.id);
-              return (
-                <section key={h.id}>
-                  <button
-                    className="card"
-                    onClick={() => {
-                      fail("");
-                      open(h);
-                      pick(room);
-                    }}
-                  >
-                    <img src={"/" + h.id + ".jpg"} alt="" />
-                    {h.rating >= 4.95 && (
-                      <span className="badge">Guest favourite</span>
-                    )}
-                    <strong>
-                      {h.name}
-                      <span>
-                        <Star size={14} fill="currentColor" />{" "}
-                        {h.rating.toFixed(2)}
-                      </span>
-                    </strong>
-                    <p>
-                      {h.city}, {h.region}
-                    </p>
-                    {room ? (
-                      <div>
-                        <b>{money(room.rate)}</b> / night{" "}
-                        <small>· {money(room.rate * nights(q))} total</small>
-                      </div>
-                    ) : (
-                      "Sold out for these dates"
-                    )}
-                  </button>
-                  <button
-                    className="heart"
-                    aria-label={"Save " + h.name}
-                    aria-pressed={liked}
-                    onClick={() => like(h.id)}
-                  >
-                    <Heart fill={liked ? "#ed3657" : "#0005"} color="white" />
-                  </button>
-                </section>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="empty">
-            {tab === "Saved" && !saved.length
-              ? "Tap a heart to save a stay."
-              : "No matching stays. Try another destination or date."}
-            <button className="outline" onClick={() => navigate("Explore")}>
-              Show all stays
-            </button>
-          </div>
-        )}
-      </main>
-      <dialog ref={modal} onCancel={close} aria-label="Reservation">
-        <button aria-label="Close" className="close" onClick={close}>
+          )}
+          {err && !focus && !cancelId && <p role="alert">{err}</p>}
+          {loading ? (
+            <p>Finding stays…</p>
+          ) : tab === "Trips" ? (
+            trips.length ? (
+              trips.map((b) => {
+                const h = hotels.find((h) => h.id === b.hotelId);
+                const expired =
+                  b.status === "PENDING" &&
+                  b.expiresAt &&
+                  Date.parse(b.expiresAt) <= new Date().getTime();
+                return (
+                  <article key={b.id}>
+                    <img src={"/" + (b.hotelId % 11) + ".jpg"} alt="" />
+                    <div>
+                      <small>
+                        {expired ? "Hold expired" : b.status} · Reservation #
+                        {b.id} · Customer #{b.userId}
+                      </small>
+                      <h3>
+                        {h?.name ?? "Hotel #" + b.hotelId} · {b.roomType}
+                      </h3>
+                      {b.checkIn} → {b.checkOut} · {b.numberOfGuests} guest
+                      {b.numberOfGuests > 1 ? "s" : ""}
+                      <p>{money(b.totalAmount)} total</p>
+                    </div>
+                    <div className="tripActions">
+                      {!expired && b.status === "PENDING" && b.expiresAt && (
+                        <>
+                          <small>
+                            Hold until{" "}
+                            {new Date(b.expiresAt).toLocaleTimeString()}
+                          </small>
+                          <button
+                            disabled={busy}
+                            className="primary"
+                            onClick={() => tripAction(b.id, true)}
+                          >
+                            Simulate payment
+                          </button>
+                          <button
+                            disabled={busy}
+                            className="outline"
+                            onClick={() => tripAction(b.id, false)}
+                          >
+                            Simulate failure
+                          </button>
+                        </>
+                      )}
+                      <button
+                        disabled={busy}
+                        className="outline"
+                        onClick={() => tripAction(b.id)}
+                      >
+                        View status
+                      </button>
+                      {!expired &&
+                        ["PENDING", "CONFIRMED"].includes(b.status) && (
+                          <button
+                            disabled={busy}
+                            className="outline"
+                            onClick={() => ask(String(b.id))}
+                          >
+                            Cancel reservation
+                          </button>
+                        )}
+                    </div>
+                  </article>
+                );
+              })
+            ) : (
+              <p>
+                No trips yet.{" "}
+                <button className="outline" onClick={() => navigate("Explore")}>
+                  Explore stays
+                </button>
+              </p>
+            )
+          ) : items.length ? (
+            <div className="grid">
+              {items.map((h) => {
+                const room = options(h)[0],
+                  liked = saved.includes(h.id);
+                return (
+                  <section key={h.id}>
+                    <button
+                      className="card"
+                      disabled={busy}
+                      onClick={async () => {
+                        fail("");
+                        wait(true);
+                        try {
+                          attempt.current = { room: "", key: "" };
+                          open(await api.hotel(h.id));
+                          pick(room);
+                        } catch (e) {
+                          fail((e as Error).message);
+                        } finally {
+                          wait(false);
+                        }
+                      }}
+                    >
+                      <img src={"/" + (h.id % 11) + ".jpg"} alt="" />
+                      {h.rating != null && h.rating >= 4.95 && (
+                        <span className="badge">Guest favourite</span>
+                      )}
+                      <strong>
+                        {h.name}
+                        <span>
+                          <Star size={14} fill="currentColor" />{" "}
+                          {h.rating?.toFixed(2) ?? "New"}
+                        </span>
+                      </strong>
+                      <p>
+                        {h.city}, {h.region}
+                      </p>
+                      {room ? (
+                        <div>
+                          <b>{money(room.rate)}</b> avg / night{" "}
+                          <small>· {money(room.total)} total</small>
+                        </div>
+                      ) : (
+                        "No availability for these dates"
+                      )}
+                    </button>
+                    <button
+                      className="heart"
+                      aria-label={"Save " + h.name}
+                      aria-pressed={liked}
+                      onClick={() => like(h.id)}
+                    >
+                      <Heart fill={liked ? "#ed3657" : "#0005"} color="white" />
+                    </button>
+                  </section>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="empty">
+              {tab === "Saved" && !saved.length
+                ? "Tap a heart to save a stay."
+                : "No matching stays. Try another destination or date."}
+              <button className="outline" onClick={() => navigate("Explore")}>
+                Show all stays
+              </button>
+            </div>
+          )}
+        </main>
+      )}
+      <dialog
+        ref={modal}
+        onCancel={(e) => (busy ? e.preventDefault() : close())}
+        aria-label="Reservation"
+      >
+        <button
+          aria-label="Close"
+          disabled={busy}
+          className="close"
+          onClick={close}
+        >
           <X size={20} />
         </button>
         {focus && (
           <>
             <img
-              src={"/" + (selected?.photo ?? focus.id) + ".jpg"}
+              src={"/" + (selected?.photo ?? focus.id % 11) + ".jpg"}
               alt="Room preview"
             />
             <div className="body">
               <h2>{focus.name}</h2>
               <p>
-                {focus.city} · {day(q.start)} – {day(q.end)} · {q.guests} guest
+                {focus.address}, {focus.city} · {day(q.start)} – {day(q.end)} ·{" "}
+                {q.guests} guest
                 {q.guests > 1 ? "s" : ""}
               </p>
               <h3>
-                {selected ? "Choose your room" : "Sold out for these dates"}
+                {selected
+                  ? "Choose your room"
+                  : "No availability for these dates"}
               </h3>
               {options(focus).map((r) => (
                 <button
@@ -434,8 +612,8 @@ function App() {
                   className={"room " + (selected?.id === r.id ? "active" : "")}
                   onClick={() => pick(r)}
                 >
-                  <b>{r.type}</b> · Sleeps {r.capacity}
-                  <b>{money(r.rate)} / night</b>
+                  <b>{r.type}</b> · {r.available} available
+                  <b>{money(r.rate)} avg / night</b>
                 </button>
               ))}
               {selected && (
@@ -443,12 +621,46 @@ function App() {
                   <div className="title">
                     {money(selected.rate)} × {nights(q)} night
                     {nights(q) > 1 ? "s" : ""}
-                    <b>{money(selected.rate * nights(q))} total</b>
+                    <b>{money(selected.total)} total</b>
                   </div>
-                  <button className="primary" disabled={busy} onClick={confirm}>
-                    Confirm reservation
-                  </button>
-                  <small>Demo booking · No payment will be taken</small>
+                  <form
+                    className="hold"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void confirm(new FormData(e.currentTarget));
+                    }}
+                  >
+                    {!guest() && (
+                      <>
+                        <label>
+                          Full name
+                          <input
+                            name="name"
+                            required
+                            maxLength={255}
+                            autoComplete="name"
+                          />
+                        </label>
+                        <label>
+                          Email
+                          <input
+                            type="email"
+                            name="email"
+                            required
+                            maxLength={255}
+                            autoComplete="email"
+                          />
+                        </label>
+                      </>
+                    )}
+                    <button className="primary" disabled={busy}>
+                      Reserve room
+                    </button>
+                    <small>
+                      10-minute hold · Simulate payment in Trips. No real
+                      charge.
+                    </small>
+                  </form>
                 </>
               )}
             </div>
@@ -457,8 +669,12 @@ function App() {
         {cancelId && (
           <div className="body">
             <h2>Cancel this stay?</h2>
-            <p>This will release the room for these dates.</p>
-            <button className="primary" disabled={busy} onClick={confirm}>
+            <p>This releases the room and refunds any simulated payment.</p>
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={() => confirm()}
+            >
               Yes, cancel reservation
             </button>
             <button className="outline" onClick={close}>

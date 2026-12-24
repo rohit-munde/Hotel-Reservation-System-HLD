@@ -56,6 +56,11 @@ public class Reservation {
     @Column(name = "status", nullable = false)
     private ReservationStatus status = ReservationStatus.PENDING;
 
+    @Column(unique = true, length = 80)
+    private String requestKey;
+
+    private java.time.Instant expiresAt;
+
     @Version
     private Long version;
 }

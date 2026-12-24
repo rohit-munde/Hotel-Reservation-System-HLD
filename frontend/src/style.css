@@ -429,3 +429,178 @@ article h3 {
     padding: 18px;
   }
 }
+.admin {
+  max-width: 1080px;
+  padding-bottom: 64px;
+}
+.admin fieldset {
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.admin fieldset:disabled {
+  opacity: 0.7;
+}
+.admin p {
+  color: #686974;
+  margin: 7px 0 14px;
+}
+.admin [role="alert"],
+.admin .danger {
+  color: #ba2042;
+}
+.admin .success {
+  color: #086948;
+}
+.admin .entry,
+.admin .actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.admin .entry {
+  padding: 20px 4px;
+  border-bottom: 1px solid #eee;
+  overflow-wrap: anywhere;
+}
+.admin .entry p {
+  margin-bottom: 0;
+}
+.admin .entry strong {
+  font-size: 17px;
+}
+.admin form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  padding: 24px;
+  border-radius: 20px;
+  margin: 20px 0;
+  max-width: none;
+}
+.admin form label,
+.admin label.property {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 7px;
+  border: 0;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 600;
+  grid-column: auto;
+}
+.admin label.property {
+  margin: 22px 0;
+  max-width: 460px;
+}
+.admin input,
+.admin select {
+  width: 100%;
+  min-width: 0;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid #d8d8dc;
+  color: #222328;
+  background: white;
+}
+.admin form .actions {
+  grid-column: 1/-1;
+  justify-content: flex-start;
+}
+.admin .primary {
+  padding: 12px 18px;
+}
+.admin .danger {
+  padding: 10px;
+  border-radius: 50%;
+  background: #fff0f3;
+}
+.admin h2 {
+  font-size: 20px;
+  margin: 18px 0 8px;
+}
+.admin .title h2 {
+  margin: 0;
+}
+@media (max-width: 740px) {
+  nav button {
+    font-size: 13px;
+    padding-inline: 6px;
+    gap: 4px;
+  }
+  .admin form {
+    grid-template-columns: 1fr;
+  }
+  .admin .actions {
+    gap: 9px;
+  }
+  .admin form label:first-child {
+    grid-column: auto;
+  }
+}
+@media (max-width: 400px) {
+  nav button svg {
+    display: none;
+  }
+}
+form.hold {
+  display: grid;
+  gap: 10px;
+  border: 0;
+  box-shadow: none;
+  border-radius: 0;
+  padding: 0;
+  margin: 12px 0 0;
+  width: 100%;
+}
+form.hold label {
+  display: grid;
+  gap: 6px;
+  border: 0;
+  padding: 0;
+  font-size: 14px;
+}
+form.hold input {
+  padding: 10px;
+  border: 1px solid #ccc;
+  border-radius: 10px;
+  width: 100%;
+  font-size: 16px;
+}
+.tripActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: flex-end;
+  margin-left: auto;
+  max-width: 410px;
+}
+.tripActions small {
+  width: 100%;
+  text-align: right;
+}
+.tripActions button {
+  margin: 0;
+}
+@media (max-width: 680px) {
+  .tripActions {
+    justify-content: flex-start;
+    width: 100%;
+  }
+  .tripActions small {
+    text-align: left;
+  }
+}
+form.hold,
+form.hold label {
+  grid-template-columns: minmax(0, 1fr);
+  grid-column: 1;
+}
+form.hold {
+  align-items: stretch;
+}
+form.hold input {
+  box-sizing: border-box;
+}

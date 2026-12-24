@@ -4,7 +4,7 @@ import com.hotel.reservation.dto.RoomRequest;
 import com.hotel.reservation.dto.RoomResponse;
 import com.hotel.reservation.entity.Hotel;
 import com.hotel.reservation.entity.Room;
-import com.hotel.reservation.repository.RoomRespository;
+import com.hotel.reservation.repository.RoomRepository;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -18,7 +18,7 @@ import java.util.List;
 public class RoomService {
 
     private final HotelService hotelService;
-    private final RoomRespository roomRepository;
+    private final RoomRepository roomRepository;
 
     @Transactional
     public RoomResponse createRoom(Long hotelId, RoomRequest roomRequest) {

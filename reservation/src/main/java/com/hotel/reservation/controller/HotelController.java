@@ -40,7 +40,7 @@ public class HotelController {
     }
 
     //UpdateHotel -> put
-    @PutMapping
+    @PutMapping("/{id}")
     public ResponseEntity<Hotel> updateHotel(@PathVariable Long id, @Valid @RequestBody HotelRequest hotelRequest) {
         return ResponseEntity.ok(hotelService.updateHotel(id, hotelRequest));
     }

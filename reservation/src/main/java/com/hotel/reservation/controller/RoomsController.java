@@ -12,11 +12,11 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 @RestController
-@RequestMapping("/v1/rooms")
+@RequestMapping("/v1/hotels/{hotelId}/rooms")
 @RequiredArgsConstructor
 public class RoomsController {
 
-    private RoomService roomService;
+    private final RoomService roomService;
 
     @PostMapping
     public ResponseEntity<RoomResponse> createRoom(
